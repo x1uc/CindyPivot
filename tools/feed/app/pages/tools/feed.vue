@@ -65,7 +65,25 @@ const mediaInputRef = ref<HTMLInputElement | null>(null)
 const docInputRef = ref<HTMLInputElement | null>(null)
 const textareaRef = ref<HTMLTextAreaElement | null>(null)
 
-const lightboxImage = ref<FeedAttachment | null>(null)
+const lightboxState = ref<{ images: FeedAttachment[]; index: number } | null>(null)
+const lightboxImage = computed(() => {
+  if (!lightboxState.value) return null
+  return lightboxState.value.images[lightboxState.value.index] ?? null
+})
+
+const openLightbox = (images: FeedAttachment[], index: number) => {
+  lightboxState.value = { images, index }
+}
+
+const stepLightbox = (delta: number) => {
+  if (!lightboxState.value) return
+  const len = lightboxState.value.images.length
+  if (len <= 1) return
+  lightboxState.value = {
+    images: lightboxState.value.images,
+    index: (lightboxState.value.index + delta + len) % len
+  }
+}
 const activeInsightPostId = ref<string | null>(null)
 const cachedInsightPost = ref<FeedPost | null>(null)
 
@@ -350,8 +368,11 @@ const getFiles = (post: FeedPost) => post.attachments.filter((a) => a.kind === '
 
 const onGlobalKeydown = (event: KeyboardEvent) => {
   if (event.key === 'Escape') {
-    if (lightboxImage.value) lightboxImage.value = null
+    if (lightboxState.value) lightboxState.value = null
     else if (activeInsightPostId.value) activeInsightPostId.value = null
+  } else if (lightboxState.value) {
+    if (event.key === 'ArrowLeft') stepLightbox(-1)
+    else if (event.key === 'ArrowRight') stepLightbox(1)
   }
 }
 
@@ -641,11 +662,11 @@ onBeforeUnmount(() => {
                 }"
               >
                 <button
-                  v-for="img in getImages(post)"
+                  v-for="(img, imgIdx) in getImages(post)"
                   :key="img.id"
                   type="button"
                   class="xf-image-cell"
-                  @click="lightboxImage = img"
+                  @click="openLightbox(getImages(post), imgIdx)"
                 >
                   <img :src="img.url" :alt="img.originalName" loading="lazy" class="xf-image-el">
                 </button>
@@ -772,20 +793,29 @@ onBeforeUnmount(() => {
     <!-- Sharp Lightbox -->
     <Teleport to="body">
       <div
-        v-if="lightboxImage"
+        v-if="lightboxImage && lightboxState"
         class="xf-lightbox"
         role="dialog"
         aria-modal="true"
         :aria-label="lightboxImage.originalName"
-        @click.self="lightboxImage = null"
+        @click.self="lightboxState = null"
       >
         <div class="xf-lightbox-frame">
           <img :src="lightboxImage.url" :alt="lightboxImage.originalName" class="xf-lightbox-img">
           <div class="xf-lightbox-bar">
-            <span class="xf-lightbox-name">{{ lightboxImage.originalName }}</span>
+            <span class="xf-lightbox-name">
+              <template v-if="lightboxState.images.length > 1">
+                {{ lightboxState.index + 1 }} / {{ lightboxState.images.length }} ·
+              </template>
+              {{ lightboxImage.originalName }}
+            </span>
             <div class="xf-lightbox-actions">
+              <template v-if="lightboxState.images.length > 1">
+                <button type="button" class="xf-lightbox-btn" @click="stepLightbox(-1)">上一张</button>
+                <button type="button" class="xf-lightbox-btn" @click="stepLightbox(1)">下一张</button>
+              </template>
               <a :href="lightboxImage.downloadUrl" class="xf-lightbox-btn">下载原图</a>
-              <button type="button" class="xf-lightbox-btn" @click="lightboxImage = null">关闭</button>
+              <button type="button" class="xf-lightbox-btn" @click="lightboxState = null">关闭</button>
             </div>
           </div>
         </div>
@@ -1296,23 +1326,24 @@ onBeforeUnmount(() => {
   border: none;
   padding: 0;
   background: var(--wb-surface-subtle);
-  display: block;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 .xf-image-el {
   display: block;
   width: 100%;
   height: auto;
-}
-
-.xf-image-grid.is-single .xf-image-el {
-  max-height: 520px;
   object-fit: contain;
 }
 
+.xf-image-grid.is-single .xf-image-el {
+  max-height: 680px;
+}
+
 .xf-image-grid.is-multi .xf-image-el {
-  aspect-ratio: 16 / 10;
-  object-fit: cover;
+  max-height: 640px;
 }
 
 .xf-video-box {

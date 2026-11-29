@@ -1,0 +1,150 @@
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --wb-canvas: #FFFFFF;
+  --wb-surface: #FFFFFF;
+  --wb-surface-subtle: #F7F9F9;
+  --wb-ink: #0F1419;
+  --wb-muted: #536471;
+  --wb-accent: #1D9BF0;
+  --wb-accent-hover: #1A8CD8;
+  --wb-accent-soft: rgba(29, 155, 240, 0.12);
+  --wb-border: #E1E6EB;
+  --wb-border-strong: #C9D2DB;
+  --wb-hover: rgba(15, 20, 25, 0.04);
+  --wb-tooltip-bg: #0F1419;
+  --wb-tooltip-fg: #FFFFFF;
+  --wb-tooltip-key-bg: rgba(255, 255, 255, 0.16);
+  --wb-danger: #D93025;
+  --wb-danger-border: rgba(217, 48, 37, 0.38);
+
+  --wb-btn-primary-bg: #0F1419;
+  --wb-btn-primary-fg: #FFFFFF;
+  --wb-btn-primary-hover: #272C30;
+
+  --wb-timer-accent: #1E6F5C;
+  --wb-timer-accent-hover: #165949;
+  --wb-timer-soft: #EAF4F0;
+  --wb-timer-track: #E6ECF2;
+
+  --wb-pill-active-bg: #0F1419;
+  --wb-pill-active-fg: #FFFFFF;
+
+  --wb-font-sans: 'Plus Jakarta Sans', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei UI', system-ui, -apple-system, sans-serif;
+  --wb-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --wb-rail-width: 68px;
+  --wb-radius-stage: 0px;
+  --wb-radius-avatar: 0px;
+  --wb-radius-control: 0px;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --wb-canvas: #000000;
+  --wb-surface: #000000;
+  --wb-surface-subtle: #0D1014;
+  --wb-ink: #E7E9EA;
+  --wb-muted: #71767B;
+  --wb-accent: #1D9BF0;
+  --wb-accent-hover: #1A8CD8;
+  --wb-accent-soft: rgba(29, 155, 240, 0.16);
+  --wb-border: #2F3336;
+  --wb-border-strong: #464B50;
+  --wb-hover: rgba(231, 233, 234, 0.045);
+  --wb-tooltip-bg: #16181C;
+  --wb-tooltip-fg: #E7E9EA;
+  --wb-tooltip-key-bg: rgba(255, 255, 255, 0.12);
+  --wb-danger: #F4212E;
+  --wb-danger-border: rgba(244, 33, 46, 0.42);
+
+  --wb-btn-primary-bg: #EFF3F4;
+  --wb-btn-primary-fg: #0F1419;
+  --wb-btn-primary-hover: #D7DBDC;
+
+  --wb-timer-accent: #38B28E;
+  --wb-timer-accent-hover: #2E9B7B;
+  --wb-timer-soft: rgba(56, 178, 142, 0.16);
+  --wb-timer-track: #2F3336;
+
+  --wb-pill-active-bg: #EFF3F4;
+  --wb-pill-active-fg: #0F1419;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#__nuxt {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--wb-canvas);
+  color: var(--wb-ink);
+  font-family: var(--wb-font-sans);
+  font-size: 14px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Hide default loud Windows scrollbars; reveal hairline thumb only on hover */
+* {
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: transparent;
+}
+
+*:hover::-webkit-scrollbar-thumb {
+  background: var(--wb-border);
+}
+
+*:hover::-webkit-scrollbar-thumb:hover {
+  background: var(--wb-border-strong);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+:focus-visible {
+  outline: 2px solid var(--wb-accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

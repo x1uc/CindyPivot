@@ -21,6 +21,10 @@ interface FeedPost {
   content: string
   source: string
   sourceRef: string | null
+  sourceUrl: string | null
+  authorName: string | null
+  authorHandle: string | null
+  authorAvatar: string | null
   isPinned: boolean
   aiInsight: string | null
   aiInsightModel: string | null
@@ -342,12 +346,27 @@ const formatExactTime = (iso: string | null): string => {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
 }
 
-const authorInfo = (source: string): { name: string; handle: string } => {
+const defaultSourceHandle = (source: string): string => {
   const key = source.toLowerCase()
-  if (key === 'telegram') return { name: '我', handle: '@telegram' }
-  if (key === 'twitter') return { name: '我', handle: '@twitter' }
-  if (key === 'api') return { name: '我', handle: '@assistant' }
-  return { name: '我', handle: '@me' }
+  if (key === 'telegram') return '@telegram'
+  if (key === 'twitter') return '@twitter'
+  if (key === 'api' || key === 'mcp') return '@assistant'
+  return '@me'
+}
+
+const authorInfo = (post: FeedPost): { name: string; handle: string; avatar: string } => {
+  return {
+    name: post.authorName || '我',
+    handle: post.authorHandle || defaultSourceHandle(post.source),
+    avatar: post.authorAvatar || USER_AVATAR
+  }
+}
+
+const onAvatarError = (event: Event) => {
+  const img = event.target as HTMLImageElement | null
+  if (img && !img.src.endsWith(USER_AVATAR)) {
+    img.src = USER_AVATAR
+  }
 }
 
 const getDocBadge = (att: FeedAttachment): { label: string; tone: string } => {
@@ -585,17 +604,22 @@ onBeforeUnmount(() => {
             :class="{ 'is-insight-open': activeInsightPostId === post.id }"
           >
             <div class="xf-avatar">
-              <img :src="USER_AVATAR" alt="我的头像" class="xf-avatar-img">
+              <img
+                :src="authorInfo(post).avatar"
+                :alt="authorInfo(post).name"
+                class="xf-avatar-img"
+                @error="onAvatarError"
+              >
             </div>
 
             <div class="xf-post-body">
               <header class="xf-post-head">
                 <div class="xf-post-identity">
-                  <span class="xf-author-name">{{ authorInfo(post.source).name }}</span>
-                  <span class="xf-author-handle">{{ authorInfo(post.source).handle }}</span>
+                  <span class="xf-author-name">{{ authorInfo(post).name }}</span>
+                  <span class="xf-author-handle">{{ authorInfo(post).handle }}</span>
                   <time
                     :datetime="post.publishedAt"
-                    :title="new Date(post.publishedAt).toLocaleString()"
+                    :title="`添加于 ${formatExactTime(post.publishedAt)}`"
                     class="xf-post-time"
                   >
                     {{ formatTime(post.publishedAt) }}
@@ -604,6 +628,22 @@ onBeforeUnmount(() => {
                 </div>
 
                 <div class="xf-post-head-right">
+                  <a
+                    v-if="post.sourceUrl"
+                    :href="post.sourceUrl"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="xf-post-icon-btn"
+                    title="打开原帖"
+                    aria-label="打开原帖"
+                  >
+                    <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="square" aria-hidden="true">
+                      <path d="M14 5h5v5" />
+                      <path d="M19 5 10 14" />
+                      <path d="M19 14v5H5V5h5" />
+                    </svg>
+                  </a>
+
                   <button
                     v-if="post.aiInsight"
                     type="button"
@@ -776,6 +816,19 @@ onBeforeUnmount(() => {
             <div class="xf-insight-meta-row">
               <dt>时间</dt>
               <dd class="xf-mono">{{ formatExactTime(displayInsightPost.aiInsightAt || displayInsightPost.publishedAt) }}</dd>
+            </div>
+            <div v-if="displayInsightPost.sourceUrl" class="xf-insight-meta-row">
+              <dt>原帖</dt>
+              <dd>
+                <a
+                  :href="displayInsightPost.sourceUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="xf-insight-link"
+                >
+                  打开原链接
+                </a>
+              </dd>
             </div>
           </dl>
 
@@ -1645,6 +1698,16 @@ onBeforeUnmount(() => {
 .xf-mono {
   font-family: var(--wb-font-mono);
   font-size: 12px;
+}
+
+.xf-insight-link {
+  color: var(--wb-accent);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.xf-insight-link:hover {
+  text-decoration: underline;
 }
 
 .xf-insight-context {

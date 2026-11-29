@@ -8,6 +8,8 @@ import {
   classifyFeedAttachmentKind,
   generateFeedId,
   hashBufferSha256,
+  normalizeAuthorHandle,
+  resolveAuthorAvatar,
   resolveFeedMimeType,
   serializeFeedPost,
   type SerializedFeedPost
@@ -36,9 +38,11 @@ function formatPostsAsMarkdown(items: SerializedFeedPost[]): string {
   if (items.length === 0) return '（无匹配博文）'
   return items
     .map((post) => {
+      const authorText = [post.authorName, post.authorHandle].filter(Boolean).join(' ')
       const lines: string[] = [
-        `## ${post.publishedAt} [${post.source}]${post.isPinned ? ' [置顶]' : ''} (${post.id})`
+        `## ${post.publishedAt} [${post.source}]${authorText ? ` ${authorText}` : ''}${post.isPinned ? ' [置顶]' : ''} (${post.id})`
       ]
+      if (post.sourceUrl) lines.push(`原帖链接: ${post.sourceUrl}`)
       if (post.content) lines.push('', post.content)
       if (post.aiInsight) {
         const meta = [post.aiInsightModel, post.aiInsightAt].filter(Boolean).join(' · ')
@@ -63,25 +67,30 @@ export default defineNitroPlugin(() => {
       'feed_create_post',
       {
         title: '发布时间线博文',
-        description: '将用户发来的文字与多媒体/文档（即使分多条消息发送）合并为一条个人时间线博文。务必原封不动保留用户的原始文字内容，不要改写或润色原文；AI 自己的评价请写入 aiInsight 字段。',
+        description: '将用户发来的文字与多媒体/文档（或从 Twitter 等外部平台收藏的帖子）合并发布为一条个人时间线博文。务必原封不动保留原始文本内容，不要改写或润色原文；收藏外部帖子时可附带原发帖人头像、昵称、handle 和原帖链接；AI 自己的评价请写入 aiInsight 字段。',
         inputSchema: {
-          content: z.string().optional().describe('用户的原始正文文本（不要改写、润色或总结原文；仅把分多条消息发来的文字与附件合并为同一条博文，与 attachments 至少填一项）'),
-          source: z.string().optional().describe('来源渠道，如 telegram / twitter / mcp（默认 mcp）'),
-          sourceRef: z.string().optional().describe('外部消息唯一 ID 或链接，用于幂等去重'),
-          publishedAt: z.union([z.string(), z.number()]).optional().describe('自定义发布时间（ISO 8601 或毫秒时间戳）'),
-          aiInsight: z.string().optional().describe('AI 对用户这条观点的独立见解与评价（不会改动正文，用户在右侧见解面板中查看）'),
+          content: z.string().optional().describe('原始正文文本（不要改写、润色或总结原文；与 attachments 至少填一项）'),
+          source: z.string().optional().describe('来源渠道，如 twitter / telegram / mcp（默认 mcp）'),
+          sourceRef: z.string().optional().describe('外部消息或原帖唯一 ID，用于幂等去重'),
+          sourceUrl: z.string().optional().describe('原帖子链接（如 https://x.com/xxx/status/123456）'),
+          authorName: z.string().optional().describe('原发帖人昵称（收藏外部帖子时填写；本人发帖可留空）'),
+          authorHandle: z.string().optional().describe('原发帖人账号 handle（如 @karpathy；本人发帖可留空）'),
+          authorAvatar: z.string().optional().describe('原发帖人头像（支持图片 URL、本机路径或 data:image/... Base64；URL 会自动尝试缓存在库内防失效）'),
+          publishedAt: z.union([z.string(), z.number()]).optional().describe('添加/发布时间（ISO 8601 或毫秒时间戳，默认当前时间）'),
+          aiInsight: z.string().optional().describe('AI 对这条观点的独立见解与评价（不会改动正文，用户在右侧见解面板中查看）'),
           aiInsightModel: z.string().optional().describe('生成该见解的模型名称，如 claude-sonnet-4'),
           aiInsightAt: z.union([z.string(), z.number()]).optional().describe('见解生成时间（ISO 8601 或毫秒时间戳）'),
           metadata: z.record(z.string(), z.unknown()).optional().describe('可选扩展 JSON 元数据'),
           attachments: z.array(
             z.object({
-              filename: z.string().optional().describe('原始文件名（传 base64 时必填；传 filePath 时默认取路径文件名）'),
-              filePath: z.string().optional().describe('服务端本机文件绝对路径（与 base64 二选一）'),
-              base64: z.string().optional().describe('文件内容的 Base64 编码（与 filePath 二选一）'),
-              mimeType: z.string().optional().describe('可选 MIME 类型，不传自动按后缀推断'),
+              filename: z.string().optional().describe('原始文件名（传 base64 时必填；传 filePath 或 url 时可省略）'),
+              filePath: z.string().optional().describe('服务端本机文件绝对路径（与 base64 / url 三选一）'),
+              base64: z.string().optional().describe('文件内容的 Base64 编码（与 filePath / url 三选一）'),
+              url: z.string().optional().describe('远程媒体/文件 URL（与 filePath / base64 三选一，服务端会优先拉取存入 SQLite，拉取失败时保留外链）'),
+              mimeType: z.string().optional().describe('可选 MIME 类型，不传自动推断'),
               transcript: z.string().optional().describe('可选，AI 生成的语音转写或文档摘要')
             })
-          ).optional().describe('可选附件列表（存入单文件 SQLite）')
+          ).optional().describe('可选附件列表（图片/视频/音频/PDF/Word/Excel）')
         }
       },
       async (args) => {
@@ -122,13 +131,16 @@ export default defineNitroPlugin(() => {
         const resolvedFiles: Array<{
           filename: string
           mimeType: string
-          data: Buffer
+          data: Buffer | null
+          externalUrl: string | null
           transcript: string | null
         }> = []
 
         for (const item of rawAttachments) {
-          let data: Buffer
+          let data: Buffer | null = null
+          let externalUrl: string | null = null
           let filename: string
+          let fetchedMime: string | null = null
 
           if (item.filePath) {
             if (!existsSync(item.filePath)) {
@@ -143,14 +155,36 @@ export default defineNitroPlugin(() => {
             const cleaned = item.base64.includes(',') ? item.base64.slice(item.base64.indexOf(',') + 1) : item.base64
             data = Buffer.from(cleaned, 'base64')
             filename = item.filename?.trim() || `attachment-${resolvedFiles.length + 1}.bin`
+          } else if (item.url) {
+            const cleanUrl = item.url.trim()
+            const urlPathname = (() => {
+              try { return new URL(cleanUrl).pathname } catch { return '' }
+            })()
+            filename = item.filename?.trim() || basename(urlPathname) || `attachment-${resolvedFiles.length + 1}`
+            try {
+              const res = await fetch(cleanUrl, { signal: AbortSignal.timeout(15000) })
+              if (res.ok) {
+                fetchedMime = res.headers.get('content-type')
+                const buf = Buffer.from(await res.arrayBuffer())
+                if (buf.byteLength > 0 && buf.byteLength <= MAX_FILE_BYTES) {
+                  data = buf
+                } else {
+                  externalUrl = cleanUrl
+                }
+              } else {
+                externalUrl = cleanUrl
+              }
+            } catch {
+              externalUrl = cleanUrl
+            }
           } else {
             return {
               isError: true,
-              content: [{ type: 'text', text: '每个附件必须提供 filePath 或 base64 之一。' }]
+              content: [{ type: 'text', text: '每个附件必须提供 filePath、base64 或 url 之一。' }]
             }
           }
 
-          if (data.byteLength > MAX_FILE_BYTES) {
+          if (data && data.byteLength > MAX_FILE_BYTES) {
             return {
               isError: true,
               content: [{ type: 'text', text: `附件「${filename}」超出大小限制（${MAX_FILE_BYTES} bytes）。` }]
@@ -159,8 +193,9 @@ export default defineNitroPlugin(() => {
 
           resolvedFiles.push({
             filename,
-            mimeType: resolveFeedMimeType(filename, item.mimeType),
+            mimeType: resolveFeedMimeType(filename, item.mimeType || fetchedMime),
             data,
+            externalUrl,
             transcript: item.transcript?.trim() || null
           })
         }
@@ -170,6 +205,7 @@ export default defineNitroPlugin(() => {
         const aiInsight = args.aiInsight?.trim() || null
         const aiInsightModel = args.aiInsightModel?.trim() || null
         const aiInsightAt = aiInsight ? (parseOptionalTimestamp(args.aiInsightAt) ?? now) : null
+        const authorAvatar = await resolveAuthorAvatar(args.authorAvatar)
         const postId = generateFeedId('post')
 
         const createdPost = {
@@ -177,6 +213,10 @@ export default defineNitroPlugin(() => {
           content,
           source: args.source?.trim() || 'mcp',
           sourceRef,
+          sourceUrl: args.sourceUrl?.trim() || null,
+          authorName: args.authorName?.trim() || null,
+          authorHandle: normalizeAuthorHandle(args.authorHandle),
+          authorAvatar,
           isPinned: false,
           isArchived: false,
           aiInsight,
@@ -198,11 +238,11 @@ export default defineNitroPlugin(() => {
             id: attId,
             postId,
             kind: classifyFeedAttachmentKind(f.mimeType, f.filename),
-            storageDriver: 'sqlite' as const,
-            storageKey: null,
+            storageDriver: f.data ? ('sqlite' as const) : ('url' as const),
+            storageKey: f.data ? null : f.externalUrl,
             originalName: f.filename,
             mimeType: f.mimeType,
-            sizeBytes: f.data.byteLength,
+            sizeBytes: f.data ? f.data.byteLength : 0,
             width: null,
             height: null,
             durationMs: null,
@@ -211,11 +251,13 @@ export default defineNitroPlugin(() => {
             createdAt: now
           }
           await db.insert(feedAttachments).values(attRow)
-          await db.insert(feedAttachmentBlobs).values({
-            attachmentId: attId,
-            data: f.data,
-            sha256: hashBufferSha256(f.data)
-          })
+          if (f.data) {
+            await db.insert(feedAttachmentBlobs).values({
+              attachmentId: attId,
+              data: f.data,
+              sha256: hashBufferSha256(f.data)
+            })
+          }
           insertedAtts.push(attRow)
         }
 
@@ -311,11 +353,15 @@ export default defineNitroPlugin(() => {
             ? or(
                 like(feedPosts.content, pattern),
                 like(feedPosts.aiInsight, pattern),
+                like(feedPosts.authorName, pattern),
+                like(feedPosts.authorHandle, pattern),
                 inArray(feedPosts.id, attPostIds)
               )
             : or(
                 like(feedPosts.content, pattern),
-                like(feedPosts.aiInsight, pattern)
+                like(feedPosts.aiInsight, pattern),
+                like(feedPosts.authorName, pattern),
+                like(feedPosts.authorHandle, pattern)
               )
           if (searchCond) conditions.push(searchCond)
         }
@@ -406,6 +452,10 @@ export default defineNitroPlugin(() => {
           id: z.string().min(1).describe('博文 ID'),
           content: z.string().optional().describe('新的博文正文'),
           isPinned: z.boolean().optional().describe('是否置顶'),
+          sourceUrl: z.string().nullable().optional().describe('原帖子链接'),
+          authorName: z.string().nullable().optional().describe('原发帖人昵称'),
+          authorHandle: z.string().nullable().optional().describe('原发帖人 handle'),
+          authorAvatar: z.string().nullable().optional().describe('原发帖人头像（URL/本地路径/data URI）'),
           aiInsight: z.string().nullable().optional().describe('AI 见解内容（传 null 可清空）'),
           aiInsightModel: z.string().nullable().optional().describe('生成该见解的模型名'),
           aiInsightAt: z.union([z.string(), z.number()]).nullable().optional().describe('见解生成时间')
@@ -426,6 +476,10 @@ export default defineNitroPlugin(() => {
         const updates: Partial<typeof feedPosts.$inferInsert> = { updatedAt: now }
         if (args.content !== undefined) updates.content = args.content.trim()
         if (args.isPinned !== undefined) updates.isPinned = args.isPinned
+        if (args.sourceUrl !== undefined) updates.sourceUrl = args.sourceUrl?.trim() || null
+        if (args.authorName !== undefined) updates.authorName = args.authorName?.trim() || null
+        if (args.authorHandle !== undefined) updates.authorHandle = normalizeAuthorHandle(args.authorHandle)
+        if (args.authorAvatar !== undefined) updates.authorAvatar = await resolveAuthorAvatar(args.authorAvatar)
         if (args.aiInsight !== undefined) {
           updates.aiInsight = args.aiInsight && args.aiInsight.trim() ? args.aiInsight.trim() : null
           if (updates.aiInsight && args.aiInsightAt === undefined) updates.aiInsightAt = now

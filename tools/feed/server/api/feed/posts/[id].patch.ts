@@ -1,7 +1,7 @@
 import { asc, eq } from 'drizzle-orm'
 import * as feedSchema from '../../../db/schema'
 import { feedAttachments, feedPosts } from '../../../db/schema'
-import { serializeFeedPost } from '../../../lib/media'
+import { normalizeAuthorHandle, resolveAuthorAvatar, serializeFeedPost } from '../../../lib/media'
 
 function parseOptionalDate(value: unknown): Date | null {
   if (!value) return null
@@ -38,6 +38,23 @@ export default defineEventHandler(async (event) => {
 
   if (typeof body?.isPinned === 'boolean') updates.isPinned = body.isPinned
   if (typeof body?.content === 'string') updates.content = body.content.trim()
+
+  if (body && ('sourceUrl' in body || 'source_url' in body)) {
+    const rawUrl = body.sourceUrl ?? body.source_url
+    updates.sourceUrl = typeof rawUrl === 'string' && rawUrl.trim() ? rawUrl.trim() : null
+  }
+  if (body && ('authorName' in body || 'author_name' in body)) {
+    const rawName = body.authorName ?? body.author_name
+    updates.authorName = typeof rawName === 'string' && rawName.trim() ? rawName.trim() : null
+  }
+  if (body && ('authorHandle' in body || 'author_handle' in body)) {
+    const rawHandle = body.authorHandle ?? body.author_handle
+    updates.authorHandle = typeof rawHandle === 'string' ? normalizeAuthorHandle(rawHandle) : null
+  }
+  if (body && ('authorAvatar' in body || 'author_avatar' in body)) {
+    const rawAvatar = body.authorAvatar ?? body.author_avatar
+    updates.authorAvatar = typeof rawAvatar === 'string' ? await resolveAuthorAvatar(rawAvatar) : null
+  }
 
   const hasInsightField = body && ('aiInsight' in body || 'ai_insight' in body)
   if (hasInsightField) {

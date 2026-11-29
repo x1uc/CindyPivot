@@ -5,6 +5,8 @@ import {
   classifyFeedAttachmentKind,
   generateFeedId,
   hashBufferSha256,
+  normalizeAuthorHandle,
+  resolveAuthorAvatar,
   resolveFeedMimeType,
   serializeFeedPost
 } from '../../../lib/media'
@@ -38,6 +40,10 @@ export default defineEventHandler(async (event) => {
   let content = ''
   let source = 'web'
   let sourceRef: string | null = null
+  let sourceUrl: string | null = null
+  let authorName: string | null = null
+  let authorHandle: string | null = null
+  let authorAvatarInput: string | null = null
   let aiInsight: string | null = null
   let aiInsightModel: string | null = null
   let aiInsightAtInput: unknown = null
@@ -54,6 +60,13 @@ export default defineEventHandler(async (event) => {
     for (const part of parts) {
       if (part.filename) {
         if (part.data.byteLength === 0) continue
+        if (part.name === 'authorAvatar' || part.name === 'author_avatar') {
+          const avatarMime = resolveFeedMimeType(part.filename, part.type)
+          if (avatarMime.startsWith('image/') && part.data.byteLength <= 512 * 1024) {
+            authorAvatarInput = `data:${avatarMime};base64,${part.data.toString('base64')}`
+          }
+          continue
+        }
         if (part.data.byteLength > MAX_FILE_BYTES) {
           throw createError({
             statusCode: 413,
@@ -70,6 +83,10 @@ export default defineEventHandler(async (event) => {
         if (part.name === 'content') content = value
         else if (part.name === 'source' && value.trim()) source = value.trim()
         else if ((part.name === 'sourceRef' || part.name === 'source_ref') && value.trim()) sourceRef = value.trim()
+        else if ((part.name === 'sourceUrl' || part.name === 'source_url') && value.trim()) sourceUrl = value.trim()
+        else if ((part.name === 'authorName' || part.name === 'author_name') && value.trim()) authorName = value.trim()
+        else if ((part.name === 'authorHandle' || part.name === 'author_handle') && value.trim()) authorHandle = value.trim()
+        else if ((part.name === 'authorAvatar' || part.name === 'author_avatar') && value.trim()) authorAvatarInput = value.trim()
         else if (part.name === 'aiInsight' || part.name === 'ai_insight') aiInsight = value.trim() || null
         else if (part.name === 'aiInsightModel' || part.name === 'ai_insight_model') aiInsightModel = value.trim() || null
         else if (part.name === 'aiInsightAt' || part.name === 'ai_insight_at') aiInsightAtInput = value
@@ -92,6 +109,14 @@ export default defineEventHandler(async (event) => {
     if (typeof body.source === 'string' && body.source.trim()) source = body.source.trim()
     const refVal = body.sourceRef ?? body.source_ref
     if (typeof refVal === 'string' && refVal.trim()) sourceRef = refVal.trim()
+    const urlVal = body.sourceUrl ?? body.source_url
+    if (typeof urlVal === 'string' && urlVal.trim()) sourceUrl = urlVal.trim()
+    const authorNameVal = body.authorName ?? body.author_name
+    if (typeof authorNameVal === 'string' && authorNameVal.trim()) authorName = authorNameVal.trim()
+    const authorHandleVal = body.authorHandle ?? body.author_handle
+    if (typeof authorHandleVal === 'string' && authorHandleVal.trim()) authorHandle = authorHandleVal.trim()
+    const authorAvatarVal = body.authorAvatar ?? body.author_avatar
+    if (typeof authorAvatarVal === 'string' && authorAvatarVal.trim()) authorAvatarInput = authorAvatarVal.trim()
     const insightVal = body.aiInsight ?? body.ai_insight
     if (typeof insightVal === 'string' && insightVal.trim()) aiInsight = insightVal.trim()
     const insightModelVal = body.aiInsightModel ?? body.ai_insight_model
@@ -135,6 +160,8 @@ export default defineEventHandler(async (event) => {
   const now = new Date()
   const publishedAt = parseTimestamp(publishedAtInput, now)
   const aiInsightAt = aiInsight ? parseTimestamp(aiInsightAtInput, now) : null
+  const authorAvatar = await resolveAuthorAvatar(authorAvatarInput)
+  const normalizedHandle = normalizeAuthorHandle(authorHandle)
   const postId = generateFeedId('post')
 
   const createdPost = {
@@ -142,6 +169,10 @@ export default defineEventHandler(async (event) => {
     content,
     source,
     sourceRef,
+    sourceUrl,
+    authorName,
+    authorHandle: normalizedHandle,
+    authorAvatar,
     isPinned: false,
     isArchived: false,
     aiInsight,

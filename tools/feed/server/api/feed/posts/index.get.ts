@@ -29,8 +29,12 @@ function formatAsMarkdown(items: SerializedFeedPost[]): string {
   return items
     .map((post) => {
       const lines: string[] = []
-      const header = `## ${post.publishedAt} [${post.source}]${post.isPinned ? ' [置顶]' : ''} (${post.id})`
+      const authorText = [post.authorName, post.authorHandle].filter(Boolean).join(' ')
+      const header = `## ${post.publishedAt} [${post.source}]${authorText ? ` ${authorText}` : ''}${post.isPinned ? ' [置顶]' : ''} (${post.id})`
       lines.push(header)
+      if (post.sourceUrl) {
+        lines.push(`原帖链接: ${post.sourceUrl}`)
+      }
       if (post.content) {
         lines.push('', post.content)
       }
@@ -133,11 +137,15 @@ export default defineEventHandler(async (event) => {
       ? or(
           like(feedPosts.content, pattern),
           like(feedPosts.aiInsight, pattern),
+          like(feedPosts.authorName, pattern),
+          like(feedPosts.authorHandle, pattern),
           inArray(feedPosts.id, matchedPostIds)
         )
       : or(
           like(feedPosts.content, pattern),
-          like(feedPosts.aiInsight, pattern)
+          like(feedPosts.aiInsight, pattern),
+          like(feedPosts.authorName, pattern),
+          like(feedPosts.authorHandle, pattern)
         )
 
     if (searchCondition) conditions.push(searchCondition)

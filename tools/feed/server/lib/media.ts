@@ -1,5 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto'
+import { existsSync, readFileSync } from 'node:fs'
 import type { FeedAttachmentKind, FeedAttachmentRow, FeedPostRow } from '../db/schema'
+
+const MAX_INLINE_AVATAR_BYTES = 512 * 1024
 
 const EXT_TO_MIME: Record<string, string> = {
   png: 'image/png',
@@ -98,11 +101,63 @@ export interface SerializedFeedAttachment {
   downloadUrl: string
 }
 
+export async function resolveAuthorAvatar(input?: string | null): Promise<string | null> {
+  const raw = input?.trim()
+  if (!raw) return null
+  if (raw.startsWith('data:image/')) return raw
+  if (raw.startsWith('/')) return raw
+
+  if (/^https?:\/\//i.test(raw)) {
+    try {
+      const res = await fetch(raw, { signal: AbortSignal.timeout(4000) })
+      if (res.ok) {
+        const mime = (res.headers.get('content-type') || '').split(';')[0]?.trim().toLowerCase()
+        if (mime && mime.startsWith('image/')) {
+          const buf = Buffer.from(await res.arrayBuffer())
+          if (buf.byteLength > 0 && buf.byteLength <= MAX_INLINE_AVATAR_BYTES) {
+            return `data:${mime};base64,${buf.toString('base64')}`
+          }
+        }
+      }
+    } catch {
+      // Fall back to keeping the original URL if unreachable from server
+    }
+    return raw
+  }
+
+  // Local file path on server
+  if (existsSync(raw)) {
+    try {
+      const buf = readFileSync(raw)
+      if (buf.byteLength > 0 && buf.byteLength <= MAX_INLINE_AVATAR_BYTES) {
+        const mime = resolveFeedMimeType(raw)
+        if (mime.startsWith('image/')) {
+          return `data:${mime};base64,${buf.toString('base64')}`
+        }
+      }
+    } catch {
+      // Ignore unreadable local paths
+    }
+  }
+
+  return raw
+}
+
+export function normalizeAuthorHandle(handle?: string | null): string | null {
+  const raw = handle?.trim()
+  if (!raw) return null
+  return raw.startsWith('@') ? raw : `@${raw}`
+}
+
 export interface SerializedFeedPost {
   id: string
   content: string
   source: string
   sourceRef: string | null
+  sourceUrl: string | null
+  authorName: string | null
+  authorHandle: string | null
+  authorAvatar: string | null
   isPinned: boolean
   aiInsight: string | null
   aiInsightModel: string | null
@@ -144,6 +199,10 @@ export function serializeFeedPost(post: FeedPostRow, attachments: FeedAttachment
     content: post.content,
     source: post.source,
     sourceRef: post.sourceRef,
+    sourceUrl: post.sourceUrl ?? null,
+    authorName: post.authorName ?? null,
+    authorHandle: post.authorHandle ?? null,
+    authorAvatar: post.authorAvatar ?? null,
     isPinned: post.isPinned,
     aiInsight: post.aiInsight ?? null,
     aiInsightModel: post.aiInsightModel ?? null,
